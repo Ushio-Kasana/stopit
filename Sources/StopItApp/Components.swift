@@ -108,16 +108,3 @@ struct LiveBadge: View {
     }
 }
 
-struct LockBadge: View {
-    var body: some View {
-        HStack(spacing: 3) {
-            Image(systemName: "lock.fill").font(.system(size: 8, weight: .bold))
-            Text("system").font(.system(size: 9, weight: .bold))
-        }
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 5)
-        .padding(.vertical, 2)
-        .background(Capsule().fill(Color.secondary.opacity(0.14)))
-        .help("Runs under root or a system account. STOPit can see it but only stops processes you own.")
-    }
-}

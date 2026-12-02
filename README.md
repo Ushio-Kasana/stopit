@@ -2,10 +2,11 @@
 
 **A native macOS menu-bar app that keeps Apple's chatty background services killed while you work or sleep.**
 
-STOPit is a small SwiftUI app with a big red switch. Pick the services you do not
-want running (Spotlight indexing, Siri and speech recognition, photo analysis,
-iCloud sync, telemetry, Xcode indexers, App Store agents…), choose *when* they
-may be stopped, and STOPit keeps stopping them until you turn it off.
+STOPit is a small SwiftUI app with one control: **Off**, **Stop all**, or
+**Custom**. In Custom every switch means *keep this service stopped*, grouped the
+way people think about them — so blocking "Dictation & voice typing" takes its
+speech models with it instead of silently depending on a daemon you turned off
+somewhere else.
 
 It is **not** AWDL Control: that tool switches off the AirDrop/AirPlay radio. STOPit
 works at the process level — it finds the background services that eat CPU, disk
@@ -13,30 +14,27 @@ and GPU while you are using the Mac, sends them `SIGTERM`, escalates to `SIGKILL
 if they ignore it, and repeats on a timer because macOS relaunches most of them.
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│  ⚡ STOPit                                    [ ARMED ]      │
-│  Background service guard for macOS                          │
-├─────────────────────────────────────────────────────────────┤
-│  Status                          ● Guarding — inside window  │
-│  Stopping 17 armed services every 4s…              412       │
-│  [On power adapter] [17 armed] [sweeping]     stops session  │
-├─────────────────────────────────────────────────────────────┤
-│  When to run                                                 │
-│  Mode    [ Always | Schedule ]                               │
-│  Window  11:00 PM → 7:00 AM                                  │
-│  Power   Only while charging                                 │
-│  Sweep   re-check every 4 seconds                            │
-├─────────────────────────────────────────────────────────────┤
-│  Services                                  17 of 26         │
-│  [Overnight] [Everything safe] [None]                        │
-│  SPOTLIGHT & INDEXING                                        │
-│   ☑ Spotlight index workers        mdworker      live        │
-│   ☑ Spotlight bulk import          mdbulkimport              │
-│   ☐ Spotlight metadata server      mds           root        │
-├─────────────────────────────────────────────────────────────┤
-│  Activity                                                    │
-│   ✕ mdworker_shared   pid 2413        stopped                │
-└─────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────┐
+│  ⚡ STOPit                      [ Off | Stop all | Custom ]  │
+│  Keep Apple background services stopped                      │
+├──────────────────────────────────────────────────────────────┤
+│  Status                ● Stopping 5 services                 │
+│  18 processes kept stopped, re-checked every 10s     147     │
+│  [On power adapter] [18 processes]       restarts stopped    │
+├──────────────────────────────────────────────────────────────┤
+│  When                                                        │
+│  Runs   [ Always | Overnight ]   11:00 PM → 7:00 AM          │
+│  ☑ Only while charging             check every 10s           │
+├──────────────────────────────────────────────────────────────┤
+│  What to stop                            5 of 10 stopped     │
+│  Switch a service on to keep it from running.                │
+│                                                              │
+│  [●] Spotlight indexing                            42×       │
+│      Crawls files and app content…              restarts     │
+│      Search gets slower until the index catches up.          │
+│  [○] Dictation & voice typing                    Allowed     │
+│  [●] Siri & suggestions                            9×        │
+└──────────────────────────────────────────────────────────────┘
 ```
 
 ## Install
@@ -66,40 +64,41 @@ bundle with a bundle identifier. `make install` puts the bundle in
 
 ## Using it
 
-1. Flip **Guard** on.
-2. Choose a mode:
-   - **Always** — enforce whenever the guard is on.
-   - **Schedule** — enforce only inside a daily window. Windows that cross
-     midnight (23:00 → 07:00) are handled, which is the overnight case.
-3. Choose **Power**: *Only while charging* is the default, so the app does its
-   aggressive work while the Mac is plugged in. On a desktop Mac this is always
-   satisfied.
-4. Pick services with the presets:
-   - **Overnight** — indexing, Siri/speech, photo & media analysis, iCloud
-     sync, analytics and ad services.
-   - **Everything safe** — everything STOPit is allowed to signal, including
-     developer tooling, App Store agents and Apple Intelligence.
-   - **None** — clear all rules.
-5. Leave it running. The menu-bar panel shows status, a one-hour pause, and a
-   quit button.
+1. Pick a mode in the window header or the menu-bar panel:
+   - **Off** — everything is allowed to run; STOPit only watches.
+   - **Stop all** — every service STOPit is allowed to stop is kept stopped.
+   - **Custom** — switch on exactly what you do not want running.
+2. In Custom, **a switch that is on means that service will not run.** Off means
+   it is allowed to run, together with everything it needs. This is why dictation
+   has its own switch: it owns the speech-recognition processes, so you can stop
+   Siri without losing voice typing.
+3. Optionally limit *when*: **Always**, or **Overnight** with a window that may
+   cross midnight, plus **Only while charging** (the default).
+4. Leave it running. Every row counts the times macOS started that service again
+   and STOPit stopped it (`42× restarts`), so you can see it working instead of
+   taking it on faith.
 
-Settings persist in `UserDefaults` under `stopit.settings.v1`, so the guard,
-window, power condition and rule selection survive relaunches.
+Settings persist in `UserDefaults` under `stopit.settings.v2`; v1 settings are
+migrated automatically.
 
 ## What gets stopped
 
-| Category | Services (executable names) |
+| Switch | Processes it keeps stopped |
 | --- | --- |
-| Spotlight & indexing | `mdworker`, `mdworker_shared`, `mdworker_shortcuts`, `mdbulkimport`, `spotlightknowledged`, `corespotlightd` |
-| Siri & speech | `siriactionsd`, `assistantd`, `assistant_cdmd`, `siriknowledged`, `siriinferenced`, `corespeechd`, `localspeechrecognition`, `speechmaintenanced` |
-| Photos & media | `photoanalysisd`, `mediaanalysisd`, `VTDecoderXPCService`, `photolibraryd`, `cloudphotod` |
+| Spotlight indexing | `mdworker`, `mdworker_shared`, `mdworker_shortcuts`, `mdbulkimport`, `spotlightknowledged`, `corespotlightd` |
+| Siri & suggestions | `siriactionsd`, `assistantd`, `assistant_cdmd`, `siriknowledged`, `siriinferenced`, `speechmaintenanced` |
+| Dictation & voice typing | `DictationIM`, `corespeechd`, `localspeechrecognition`, `com.apple.siri.embeddedspeech` |
+| Photos & media analysis | `photoanalysisd`, `mediaanalysisd`, `VTDecoderXPCService`, `photolibraryd`, `cloudphotod` |
 | iCloud & cloud sync | `bird`, `cloudd`, `itunescloudd`, `nsurlsessiond`, `CloudDocs` file provider |
+| Telemetry & ads | `analyticsd`, `audioanalyticsd`, `inputanalyticsd`, `cloudtelemetryd`, `adprivacyd`, `adid`, diagnostics |
 | Apple Intelligence | `generativeexperiencesd`, `modelcatalogd`, `intelligenceplatformd`, `privatecloudcomputed`, `knowledge-agent` |
-| Telemetry & ads | `analyticsd`, `audioanalyticsd`, `inputanalyticsd`, `cloudtelemetryd`, `adprivacyd`, `adid` |
-| Developer tooling | `SourceKitService`, `MTLCompilerService`, `ANECompilerService` |
-| App Store | `appstoreagent`, `commerce` |
+| Xcode indexing | `SourceKitService`, `com.apple.dt.SKAgent` |
+| Shader & model compilers | `MTLCompilerService`, `ANECompilerService` |
+| App Store agents | `appstoreagent`, `commerce` |
 
-The full, editable list lives in
+The mapping lives in
+[`Sources/StopItCore/ServiceFeature.swift`](Sources/StopItCore/ServiceFeature.swift),
+with the underlying processes in
 [`Sources/StopItCore/ServiceCatalog.swift`](Sources/StopItCore/ServiceCatalog.swift).
 Rule matching is by executable basename, case-insensitive, so it survives
 process-path changes between macOS releases.
@@ -131,14 +130,15 @@ STOPit is intentionally conservative:
 - **No network, no telemetry, no analytics of its own**, no third-party
   dependencies.
 
-Killing a service means the feature it powers pauses. Each rule documents that
-in the UI (`caution`), e.g. iCloud Drive sync, dictation, Xcode completion,
-automatic App Store updates.
+Blocking a group pauses the capability behind it. Each feature says so in the UI
+in orange, e.g. iCloud Drive sync, dictation, Xcode completion, automatic App
+Store updates.
 
 ## How it works
 
-- `ProcessScanner` enumerates processes with `proc_listallpids`, `proc_pidpath`
-  and `proc_pidinfo` — no `ps` subprocess, no shell.
+- `ProcessScanner` enumerates processes with `sysctl(KERN_PROC_ALL)`, which gives
+  pid and owner uid for every process including root-owned ones, then resolves
+  names with `proc_pidpath` — no `ps` subprocess, no shell.
 - `Enforcer` ticks once a second, reads the power source through IOKit, asks
   `EnforcementPolicy` whether it may enforce (enabled → paused → schedule →
   power), and runs `Sweeper` on the configured interval.
@@ -158,14 +158,15 @@ Mac **slower** than leaving the service alone.
 STOPit now handles that explicitly:
 
 - **Flap cooldown.** A service that is stopped 5 times within a minute is left
-alone for 3 minutes, and the rule row shows `backoff`. The Activity log says why.
+alone for 3 minutes, and its row shows `backoff`. The Activity log says why.
 - **Cheap sweeps.** Only processes whose short kernel name could match a rule get
   their executable path resolved, so a sweep is a few syscalls instead of one per
   process. Measured on a 513-process Mac: 1.76 ms per filtered sweep versus
   4.87 ms when every path was resolved. At the default 10 s interval that is well
   under 0.05% CPU.
-- **Per-rule stop counters.** Each rule row shows `N× stopped`, so you can see
-  exactly what the guard did rather than guessing.
+- **Restart counters.** Every service row counts how many times macOS started it
+  again and STOPit stopped it (`42× restarts`), so the guard's effect is visible
+  instead of guessed.
 - **Staggered kills.** Signals are spaced out instead of fired in a burst.
 
 Two things STOPit does **not** do, which explains most "it isn't working"

@@ -9,7 +9,7 @@ public struct EnforcerState: Sendable {
     public var terminatedCount: Int = 0
     public var lastSweep: Date?
     public var log: [ActionLogEntry] = []
-    public var enabledRuleCount: Int = 0
+    public var blockedRuleCount: Int = 0
     /// Cumulative stops per rule this session, so the UI can prove what was killed.
     public var killCounts: [String: Int] = [:]
     /// Rules currently left alone because they respawn instantly.
@@ -45,7 +45,7 @@ public final class Enforcer {
         self.rules = rules
         self.powerMonitor = powerMonitor
         self.state.power = powerMonitor()
-        self.state.enabledRuleCount = settings.enabledRuleIDs.count
+        self.state.blockedRuleCount = settings.blockedRuleIDs.count
     }
 
     public func start() {
@@ -87,8 +87,8 @@ public final class Enforcer {
 
         state.power = power
         state.decision = decision
-        state.isArmed = settings.guardEnabled
-        state.enabledRuleCount = settings.enabledRuleIDs.count
+        state.isArmed = settings.isEnabled
+        state.blockedRuleCount = settings.blockedRuleIDs.count
         state.cooldowns = flapGuard.cooldowns
 
         if !decision.isEnforcing {
@@ -111,7 +111,7 @@ public final class Enforcer {
         isSweeping = true
         state.isSweeping = true
 
-        let activeRules = rules.filter { settings.enabledRuleIDs.contains($0.id) }
+        let activeRules = rules.filter { settings.blockedRuleIDs.contains($0.id) }
 
         Task.detached(priority: .utility) { [weak self] in
             let result = Sweeper.run(rules: activeRules, skipRuleIDs: skipRuleIDs)

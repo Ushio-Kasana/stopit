@@ -87,30 +87,6 @@ public struct ServiceRule: Identifiable, Hashable, Sendable {
     }
 }
 
-public enum RulePreset: String, CaseIterable, Identifiable, Sendable {
-    case overnight
-    case aggressive
-    case none
-
-    public var id: String { rawValue }
-
-    public var title: String {
-        switch self {
-        case .overnight: return "Overnight"
-        case .aggressive: return "Everything safe"
-        case .none: return "None"
-        }
-    }
-
-    public var detail: String {
-        switch self {
-        case .overnight: return "Indexing, Siri, photo analysis, iCloud and telemetry"
-        case .aggressive: return "Adds developer tools, App Store agents and opt-in extras"
-        case .none: return "Turn every rule off"
-        }
-    }
-}
-
 public enum ServiceCatalog {
 
     /// Processes STOPit refuses to signal even if a rule somehow lists them.
@@ -353,20 +329,15 @@ public enum ServiceCatalog {
         ),
     ]
 
+    /// Every rule STOPit is allowed to signal (i.e. everything not owned by root
+    /// or a system account).
+    public static let stoppableRuleIDs: Set<String> = Set(
+        allRules.filter { !$0.systemOwned }.map(\.id)
+    )
+
     public static let defaultEnabledRuleIDs: Set<String> = Set(
         allRules.filter(\.defaultEnabled).map(\.id)
     )
-
-    public static func ruleIDs(for preset: RulePreset) -> Set<String> {
-        switch preset {
-        case .none:
-            return []
-        case .overnight:
-            return defaultEnabledRuleIDs
-        case .aggressive:
-            return Set(allRules.filter { !$0.systemOwned }.map(\.id))
-        }
-    }
 
     public static func rule(withID id: String) -> ServiceRule? {
         allRules.first { $0.id == id }

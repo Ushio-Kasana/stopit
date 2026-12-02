@@ -19,7 +19,7 @@ struct STOPitApp: App {
             MenuBarPanel()
                 .environmentObject(model)
         } label: {
-            Image(systemName: model.settings.guardEnabled ? "bolt.slash.fill" : "bolt.slash")
+            Image(systemName: model.settings.appMode == .off ? "bolt.slash" : "bolt.slash.fill")
         }
         .menuBarExtraStyle(.window)
     }

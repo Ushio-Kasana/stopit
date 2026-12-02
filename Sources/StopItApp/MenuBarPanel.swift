@@ -11,18 +11,22 @@ struct MenuBarPanel: View {
             header
             Divider()
 
-            Toggle(isOn: Binding(get: { model.settings.guardEnabled }, set: { model.setGuard($0) })) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Guard").font(.system(size: 12, weight: .medium))
-                    Text(model.statusTitle).font(.system(size: 10)).foregroundStyle(.secondary)
+            Picker("", selection: Binding(get: { model.settings.appMode }, set: { model.setMode($0) })) {
+                ForEach(AppMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
                 }
             }
-            .toggleStyle(.switch)
-            .tint(.orange)
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            Text(model.statusDetail)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 6) {
-                Chip(symbol: "square.stack.3d.up", text: "\(model.settings.enabledRuleIDs.count) armed")
-                Chip(symbol: "bolt.slash", text: "\(model.state.terminatedCount) stopped", tint: .orange)
+                Chip(symbol: "square.stack.3d.up", text: "\(model.blockedRuleCount) processes")
+                Chip(symbol: "bolt.slash", text: "\(model.totalRestarts) restarts stopped", tint: .orange)
             }
 
             if case .paused = model.state.decision {
@@ -31,6 +35,7 @@ struct MenuBarPanel: View {
             } else {
                 Button("Pause for 1 hour") { model.pause(hours: 1) }
                     .controlSize(.small)
+                    .disabled(model.settings.appMode == .off)
             }
 
             Divider()
@@ -55,7 +60,7 @@ struct MenuBarPanel: View {
             .keyboardShortcut("q")
         }
         .padding(13)
-        .frame(width: 300)
+        .frame(width: 310)
         .tint(.orange)
         .task { model.start() }
     }
@@ -65,7 +70,7 @@ struct MenuBarPanel: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(Color.orange.opacity(0.18))
-                Image(systemName: "bolt.slash.fill")
+                Image(systemName: model.settings.appMode == .off ? "bolt.slash" : "bolt.slash.fill")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(.orange)
             }

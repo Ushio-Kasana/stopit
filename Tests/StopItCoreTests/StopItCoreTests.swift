@@ -147,12 +147,12 @@ final class EnforcementPolicyTests: XCTestCase {
 final class SettingsTests: XCTestCase {
     func testRoundTrip() {
         var settings = StopItSettings()
-        settings.guardEnabled = true
-        settings.mode = .scheduled
+        settings.appMode = .custom
+        settings.schedule = .scheduled
         settings.window = ScheduleWindow(startMinute: 20 * 60 + 15, endMinute: 6 * 60 + 45)
         settings.powerCondition = .chargingOnly
         settings.sweepInterval = 7
-        settings.enabledRuleIDs = ["spotlight-indexer", "siri-actions"]
+        settings.blockedFeatureIDs = ["spotlight", "dictation"]
         settings.pauseUntil = Date(timeIntervalSince1970: 1_800_000_000)
 
         let data = try! JSONEncoder().encode(settings)
@@ -161,12 +161,42 @@ final class SettingsTests: XCTestCase {
     }
 
     func testPartialJSONFallsBackToDefaults() throws {
-        let data = Data(#"{"guardEnabled":true}"#.utf8)
+        let data = Data(#"{"appMode":"stopAll"}"#.utf8)
         let decoded = try JSONDecoder().decode(StopItSettings.self, from: data)
-        XCTAssertTrue(decoded.guardEnabled)
-        XCTAssertEqual(decoded.mode, StopItSettings().mode)
+        XCTAssertEqual(decoded.appMode, .stopAll)
+        XCTAssertEqual(decoded.schedule, StopItSettings().schedule)
         XCTAssertEqual(decoded.window, StopItSettings().window)
-        XCTAssertEqual(decoded.enabledRuleIDs, ServiceCatalog.defaultEnabledRuleIDs)
+        XCTAssertEqual(decoded.blockedFeatureIDs, FeatureCatalog.recommended)
+    }
+
+    func testLegacySettingsMigrateToCustomMode() throws {
+        let json = #"{"guardEnabled":true,"mode":"always","enabledRuleIDs":["spotlight-indexer","photo-analysis"],"sweepInterval":4}"#
+        let decoded = try JSONDecoder().decode(StopItSettings.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.appMode, .custom)
+        XCTAssertEqual(decoded.schedule, .always)
+        XCTAssertEqual(decoded.blockedFeatureIDs, ["spotlight", "photos"])
+        XCTAssertEqual(decoded.sweepInterval, 4)
+    }
+
+    func testModesMapToBlockedRules() {
+        var settings = StopItSettings()
+
+        settings.appMode = .off
+        XCTAssertTrue(settings.blockedRuleIDs.isEmpty)
+        XCTAssertFalse(settings.isEnabled)
+
+        settings.appMode = .stopAll
+        XCTAssertEqual(settings.blockedRuleIDs, ServiceCatalog.stoppableRuleIDs)
+
+        settings.appMode = .custom
+        settings.blockedFeatureIDs = ["dictation"]
+        XCTAssertEqual(settings.blockedRuleIDs, ["dictation", "speech-recognition"])
+    }
+
+    func testCustomModeCanAllowEverything() {
+        let settings = StopItSettings(appMode: .custom, blockedFeatureIDs: [])
+        XCTAssertTrue(settings.blockedRuleIDs.isEmpty)
+        XCTAssertTrue(settings.isEnabled)
     }
 }
 
@@ -256,17 +286,46 @@ final class ServiceCatalogTests: XCTestCase {
         }
     }
 
-    func testPresets() {
-        XCTAssertTrue(ServiceCatalog.ruleIDs(for: .none).isEmpty)
-        XCTAssertEqual(ServiceCatalog.ruleIDs(for: .overnight), ServiceCatalog.defaultEnabledRuleIDs)
+    func testFeaturesCoverEveryStoppableRule() {
+        let featureRules = Set(FeatureCatalog.all.flatMap(\.ruleIDs))
+        XCTAssertEqual(featureRules, ServiceCatalog.stoppableRuleIDs)
 
-        let aggressive = ServiceCatalog.ruleIDs(for: .aggressive)
-        XCTAssertTrue(aggressive.contains("spotlight-indexer"))
-        for id in aggressive {
-            let rule = ServiceCatalog.rule(withID: id)
-            XCTAssertNotNil(rule)
-            XCTAssertEqual(rule?.systemOwned, false)
+        for feature in FeatureCatalog.all {
+            XCTAssertFalse(feature.ruleIDs.isEmpty, "\(feature.id) has no rules")
+            for ruleID in feature.ruleIDs {
+                XCTAssertNotNil(ServiceCatalog.rule(withID: ruleID), "unknown rule \(ruleID) in \(feature.id)")
+            }
         }
+    }
+
+    func testFeaturesAreUniqueAndRecommendedExists() {
+        let ids = FeatureCatalog.all.map(\.id)
+        XCTAssertEqual(Set(ids).count, ids.count)
+        XCTAssertFalse(FeatureCatalog.recommended.isEmpty)
+        XCTAssertTrue(FeatureCatalog.recommended.isSubset(of: Set(ids)))
+    }
+
+    func testNoFeatureBlocksASystemOnlyRule() {
+        for feature in FeatureCatalog.all {
+            for ruleID in feature.ruleIDs {
+                XCTAssertEqual(
+                    ServiceCatalog.rule(withID: ruleID)?.systemOwned,
+                    false,
+                    "\(feature.id) includes system-owned \(ruleID)"
+                )
+            }
+        }
+    }
+
+    func testDictationKeepsItsSpeechModelsInTheSameGroup() {
+        XCTAssertEqual(
+            Set(FeatureCatalog.feature(withID: "dictation")?.ruleIDs ?? []),
+            ["dictation", "speech-recognition"]
+        )
+        XCTAssertFalse(
+            FeatureCatalog.feature(withID: "siri")?.ruleIDs.contains("speech-recognition") ?? true,
+            "speech models must stay with dictation so Siri can be stopped without breaking voice typing"
+        )
     }
 
     func testDefaultRulesExist() {

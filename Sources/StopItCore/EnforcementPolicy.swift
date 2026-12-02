@@ -9,7 +9,7 @@ public enum RunMode: String, Codable, CaseIterable, Identifiable, Sendable {
     public var title: String {
         switch self {
         case .always: return "Always"
-        case .scheduled: return "Schedule"
+        case .scheduled: return "Overnight"
         }
     }
 }

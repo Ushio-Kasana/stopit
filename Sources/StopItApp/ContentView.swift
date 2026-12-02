@@ -11,15 +11,15 @@ struct ContentView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     StatusCard()
-                    ScheduleCard()
-                    RulesCard()
+                    WhenCard()
+                    FeaturesCard()
                     ActivityCard()
                     footer
                 }
                 .padding(18)
             }
         }
-        .frame(minWidth: 620, minHeight: 640)
+        .frame(minWidth: 640, minHeight: 620)
         .background(Color(nsColor: .windowBackgroundColor))
         .tint(.orange)
         .task { model.start() }
@@ -36,7 +36,7 @@ struct ContentView: View {
                             endPoint: .bottomTrailing
                         )
                     )
-                Image(systemName: "bolt.slash.fill")
+                Image(systemName: model.settings.appMode == .off ? "bolt.slash" : "bolt.slash.fill")
                     .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(.white)
             }
@@ -45,23 +45,21 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("STOPit")
                     .font(.system(size: 20, weight: .bold, design: .rounded))
-                Text("Background service guard for macOS")
+                Text("Keep Apple background services stopped")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
 
             Spacer()
 
-            VStack(alignment: .trailing, spacing: 3) {
-                Toggle("Guard", isOn: Binding(get: { model.settings.guardEnabled }, set: { model.setGuard($0) }))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.large)
-                Text(model.settings.guardEnabled ? "ARMED" : "OFF")
-                    .font(.system(size: 9, weight: .bold))
-                    .tracking(0.8)
-                    .foregroundStyle(model.settings.guardEnabled ? .orange : .secondary)
+            Picker("", selection: Binding(get: { model.settings.appMode }, set: { model.setMode($0) })) {
+                ForEach(AppMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 250)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 14)
@@ -79,7 +77,7 @@ struct ContentView: View {
 
                 Spacer()
 
-                Text("v1.0.0 · MIT")
+                Text("v1.1.0 · MIT")
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
             }
@@ -105,7 +103,7 @@ private struct StatusCard: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        Card(title: "Status", systemImage: "shield.lefthalf.filled") {
+        Card(title: "Status", systemImage: "shield.lefthalf.filled", subtitle: model.settings.appMode.summary) {
             HStack(alignment: .top, spacing: 16) {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 7) {
@@ -124,18 +122,19 @@ private struct StatusCard: View {
                 Spacer(minLength: 8)
 
                 VStack(alignment: .trailing, spacing: 0) {
-                    Text("\(model.state.terminatedCount)")
+                    Text("\(model.totalRestarts)")
                         .font(.system(size: 26, weight: .bold, design: .rounded))
                         .monospacedDigit()
-                    Text("stops this session")
+                    Text("restarts stopped")
                         .font(.system(size: 9.5))
                         .foregroundStyle(.secondary)
                 }
+                .help("Each time macOS tried to run one of the stopped services again, STOPit stopped it.")
             }
 
             HStack(spacing: 6) {
                 Chip(symbol: model.state.power.symbol, text: model.state.power.label)
-                Chip(symbol: "square.stack.3d.up", text: "\(model.settings.enabledRuleIDs.count) armed")
+                Chip(symbol: "square.stack.3d.up", text: "\(model.blockedRuleCount) processes")
                 if model.state.isSweeping {
                     Chip(symbol: "arrow.triangle.2.circlepath", text: "sweeping", tint: .orange)
                 }
@@ -155,25 +154,25 @@ private struct StatusCard: View {
     }
 }
 
-// MARK: - Schedule
+// MARK: - When
 
-private struct ScheduleCard: View {
+private struct WhenCard: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        Card(title: "When to run", systemImage: "clock.badge.checkmark") {
-            SettingRow("Mode") {
-                Picker("", selection: $model.settings.mode) {
+        Card(title: "When", systemImage: "clock.badge.checkmark") {
+            SettingRow("Runs") {
+                Picker("", selection: $model.settings.schedule) {
                     ForEach(RunMode.allCases) { mode in
                         Text(mode.title).tag(mode)
                     }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 200)
+                .frame(width: 190)
             }
 
-            if model.settings.mode == .scheduled {
+            if model.settings.schedule == .scheduled {
                 SettingRow("Window") {
                     DatePicker("", selection: startBinding, displayedComponents: .hourAndMinute)
                         .labelsHidden()
@@ -192,28 +191,22 @@ private struct ScheduleCard: View {
                 }
             }
 
-            SettingRow("Power") {
-                Picker("", selection: $model.settings.powerCondition) {
-                    ForEach(PowerCondition.allCases) { condition in
-                        Text(condition.title).tag(condition)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .frame(width: 200)
-            }
+            HStack(spacing: 16) {
+                Toggle(
+                    "Only while charging",
+                    isOn: Binding(
+                        get: { model.settings.powerCondition == .chargingOnly },
+                        set: { model.settings.powerCondition = $0 ? .chargingOnly : .any }
+                    )
+                )
+                .toggleStyle(.checkbox)
+                .font(.system(size: 11.5))
 
-            SettingRow("Sweep") {
                 Stepper(value: $model.settings.sweepInterval, in: 5...120, step: 5) {
-                    Text("re-check every \(Int(model.settings.sweepInterval.rounded())) seconds")
+                    Text("check every \(Int(model.settings.sweepInterval.rounded()))s")
                         .font(.system(size: 11))
                 }
-                .frame(width: 250)
             }
-
-            Text("Services that macOS relaunches are stopped again on the next sweep.")
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
         }
     }
 
