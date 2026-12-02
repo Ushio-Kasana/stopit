@@ -44,7 +44,7 @@ if they ignore it, and repeats on a timer because macOS relaunches most of them.
 Requires macOS 14 or newer and Xcode Command Line Tools (Swift 6).
 
 ```bash
-git clone https://github.com/<you>/stopit.git
+git clone https://github.com/Ushio-Kasana/stopit.git
 cd stopit
 make app          # builds build/STOPit.app
 make run          # opens it
@@ -161,21 +161,18 @@ automatic App Store updates.
 - **Not notarized.** Local builds are ad-hoc signed; downloaded copies will trip
   Gatekeeper.
 
-## Publishing to GitHub
+## Repository
 
-The repo is ready to push (git is initialised and the first commit is in place):
+Source lives at <https://github.com/Ushio-Kasana/stopit>. Day-to-day commands:
 
 ```bash
-# with GitHub CLI
-gh repo create stopit --public --source=. --remote=origin --push
-
-# or manually
-git remote add origin git@github.com:<you>/stopit.git
-git push -u origin main
+make test          # unit + end-to-end kill test
+make app           # rebuild build/STOPit.app
+git push           # origin is already configured
 ```
 
-Before publishing, replace `<you>` in the clone URL above and check the bundle
-identifier in `Resources/Info.plist` (`dev.stopit.app`).
+The bundle identifier is `dev.stopit.app`; change it in `Resources/Info.plist`
+if you fork and ship your own builds.
 
 ## License
 
