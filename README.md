@@ -3,10 +3,9 @@
 **A native macOS menu-bar app that keeps Apple's chatty background services killed while you work or sleep.**
 
 STOPit is a small SwiftUI app with one control: **Off**, **Stop all**, or
-**Custom**. In Custom every switch means *keep this service stopped*, grouped the
-way people think about them — so blocking "Dictation & voice typing" takes its
-speech models with it instead of silently depending on a daemon you turned off
-somewhere else.
+**Custom**. In Custom every switch means *keep this service stopped*, grouped by
+capability — blocking "Dictation & voice typing" takes its speech models with it,
+so nothing is left half-off.
 
 It is **not** AWDL Control: that tool switches off the AirDrop/AirPlay radio. STOPit
 works at the process level — it finds the background services that eat CPU, disk
@@ -93,11 +92,10 @@ process-path changes between macOS releases.
 ### Not every service can be stopped
 
 Some services run as `root` (`mds`, `mds_stores`, `fileproviderd`) or as a system
-account such as `_spotlight` (some `mdworker_shared` instances). STOPit lists
-them, marks them **system**, and reports them in the Activity card when it sees
-one, but it never signals them: an unprivileged app has no business killing
-system daemons. Many indexing workers do run as you, and those are the ones it
-stops.
+account such as `_spotlight` (some `mdworker_shared` instances). STOPit never
+signals those: an unprivileged app has no business killing system daemons. When
+it sees one it reports it as *system* in the Activity card. Many indexing workers
+do run as you, and those are the ones it stops.
 
 ## Safety model
 
@@ -130,7 +128,7 @@ Store updates.
   `EnforcementPolicy` whether it may enforce (enabled → paused → schedule →
   power), and runs `Sweeper` on the configured interval.
 - `Sweeper` builds a lookup of executable name → rule, kills matching processes
-  owned by you, and reports root-owned matches instead of killing them.
+  owned by you, and reports system-owned matches instead of killing them.
 - Killing happens on a background task; UI state is published on the main actor.
 - macOS relaunches most of these jobs via launchd, which is exactly why the
   sweep repeats instead of acting once.
@@ -142,7 +140,7 @@ restart repeats expensive setup work (reopening the Photos database, restarting
 a Spotlight index shard, reloading speech models). Fighting that loop makes the
 Mac **slower** than leaving the service alone.
 
-STOPit now handles that explicitly:
+STOPit handles that explicitly:
 
 - **Flap cooldown.** A service that is stopped 5 times within a minute is left
 alone for 3 minutes, and its row shows `backoff`. The Activity log says why.
@@ -178,8 +176,9 @@ stops the Apple processes in its catalog.
 - **launchd may restart something right after a kill**; the next sweep kills it
   again. A service that is part of a protected launchd job (`mds`) simply can't
   be kept down without admin tools, and STOPit doesn't pretend otherwise.
-- **Energy impact is not zero**: STOPit wakes once a second while armed and
-  spawns short-lived scans. On battery, use the schedule + charging condition.
+- **Energy impact is not zero**: STOPit ticks once a second and runs a ~2 ms
+  sweep at the configured interval (10 s by default). On battery, use the
+  schedule + charging condition.
 - **No SIP/TCC/configuration-profile changes**, no files touched, nothing
   installed outside its own bundle.
 - **Not notarized.** Local builds are ad-hoc signed; downloaded copies will trip
@@ -190,7 +189,7 @@ stops the Apple processes in its catalog.
 Source lives at <https://github.com/Ushio-Kasana/stopit>. Day-to-day commands:
 
 ```bash
-make test          # unit + end-to-end kill test
+make test          # 40 tests, including a real SIGTERM/SIGKILL round trip
 make app           # rebuild build/STOPit.app
 git push           # origin is already configured
 ```
