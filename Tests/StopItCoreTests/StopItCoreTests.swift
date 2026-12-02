@@ -1,0 +1,331 @@
+import XCTest
+@testable import StopItCore
+
+final class ScheduleWindowTests: XCTestCase {
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }
+
+    private func date(day: Int = 15, hour: Int, minute: Int) -> Date {
+        var components = DateComponents()
+        components.year = 2026
+        components.month = 7
+        components.day = day
+        components.hour = hour
+        components.minute = minute
+        return calendar.date(from: components)!
+    }
+
+    func testOvernightWindowMatchesEveningAndEarlyMorning() {
+        let window = ScheduleWindow(startMinute: 23 * 60, endMinute: 7 * 60)
+        XCTAssertTrue(window.contains(date(hour: 23, minute: 0), calendar: calendar))
+        XCTAssertTrue(window.contains(date(hour: 23, minute: 59), calendar: calendar))
+        XCTAssertTrue(window.contains(date(hour: 0, minute: 0), calendar: calendar))
+        XCTAssertTrue(window.contains(date(hour: 3, minute: 30), calendar: calendar))
+        XCTAssertTrue(window.contains(date(hour: 6, minute: 59), calendar: calendar))
+        XCTAssertFalse(window.contains(date(hour: 7, minute: 0), calendar: calendar))
+        XCTAssertFalse(window.contains(date(hour: 12, minute: 0), calendar: calendar))
+        XCTAssertFalse(window.contains(date(hour: 22, minute: 59), calendar: calendar))
+    }
+
+    func testSameDayWindow() {
+        let window = ScheduleWindow(startMinute: 9 * 60, endMinute: 17 * 60)
+        XCTAssertTrue(window.contains(date(hour: 12, minute: 0), calendar: calendar))
+        XCTAssertFalse(window.contains(date(hour: 8, minute: 59), calendar: calendar))
+        XCTAssertFalse(window.contains(date(hour: 17, minute: 0), calendar: calendar))
+    }
+
+    func testEqualWindowMeansAllDay() {
+        let window = ScheduleWindow(startMinute: 0, endMinute: 0)
+        XCTAssertTrue(window.isAllDay)
+        XCTAssertTrue(window.contains(date(hour: 4, minute: 12), calendar: calendar))
+        XCTAssertNil(window.nextStart(after: date(hour: 4, minute: 12), calendar: calendar))
+    }
+
+    func testNextStartRollsToTomorrowWhenPastStart() {
+        let window = ScheduleWindow(startMinute: 23 * 60, endMinute: 7 * 60)
+
+        let lateEvening = date(day: 15, hour: 23, minute: 30)
+        let nextFromLate = window.nextStart(after: lateEvening, calendar: calendar)
+        XCTAssertEqual(nextFromLate, date(day: 16, hour: 23, minute: 0))
+
+        let earlyMorning = date(day: 15, hour: 2, minute: 0)
+        let nextFromMorning = window.nextStart(after: earlyMorning, calendar: calendar)
+        XCTAssertEqual(nextFromMorning, date(day: 15, hour: 23, minute: 0))
+    }
+
+    func testMinuteClamping() {
+        let window = ScheduleWindow(startMinute: -100, endMinute: 99_999)
+        XCTAssertEqual(window.startMinute, 0)
+        XCTAssertEqual(window.endMinute, 24 * 60 - 1)
+    }
+}
+
+final class EnforcementPolicyTests: XCTestCase {
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }
+
+    private func date(hour: Int, minute: Int) -> Date {
+        var components = DateComponents()
+        components.year = 2026
+        components.month = 7
+        components.day = 15
+        components.hour = hour
+        components.minute = minute
+        return calendar.date(from: components)!
+    }
+
+    private func policy(
+        enabled: Bool = true,
+        mode: RunMode = .always,
+        window: ScheduleWindow = ScheduleWindow(startMinute: 23 * 60, endMinute: 7 * 60),
+        power: PowerCondition = .any,
+        pauseUntil: Date? = nil
+    ) -> EnforcementPolicy {
+        EnforcementPolicy(
+            isEnabled: enabled,
+            mode: mode,
+            window: window,
+            powerCondition: power,
+            pauseUntil: pauseUntil
+        )
+    }
+
+    func testDisabledGuardNeverEnforces() {
+        let decision = policy(enabled: false).decision(now: date(hour: 12, minute: 0), power: .onAC, calendar: calendar)
+        XCTAssertEqual(decision, .disabled)
+    }
+
+    func testPauseWinsOverEverything() {
+        let until = date(hour: 15, minute: 0)
+        let decision = policy(pauseUntil: until).decision(now: date(hour: 12, minute: 0), power: .onBattery, calendar: calendar)
+        XCTAssertEqual(decision, .paused(until: until))
+    }
+
+    func testExpiredPauseIsIgnored() {
+        let decision = policy(pauseUntil: date(hour: 9, minute: 0))
+            .decision(now: date(hour: 12, minute: 0), power: .onAC, calendar: calendar)
+        XCTAssertEqual(decision, .enforce)
+    }
+
+    func testScheduleBlocksOutsideWindow() {
+        let decision = policy(mode: .scheduled)
+            .decision(now: date(hour: 12, minute: 0), power: .onAC, calendar: calendar)
+        XCTAssertEqual(decision, .outsideSchedule(nextStart: date(hour: 23, minute: 0)))
+    }
+
+    func testScheduleAllowsInsideOvernightWindow() {
+        let decision = policy(mode: .scheduled)
+            .decision(now: date(hour: 1, minute: 30), power: .onAC, calendar: calendar)
+        XCTAssertEqual(decision, .enforce)
+    }
+
+    func testChargingConditionBlocksOnBattery() {
+        let decision = policy(power: .chargingOnly)
+            .decision(now: date(hour: 12, minute: 0), power: .onBattery, calendar: calendar)
+        XCTAssertEqual(decision, .waitingForPower)
+    }
+
+    func testChargingConditionBlocksWhenPowerUnknown() {
+        let decision = policy(power: .chargingOnly)
+            .decision(now: date(hour: 12, minute: 0), power: .unknown, calendar: calendar)
+        XCTAssertEqual(decision, .waitingForPower)
+    }
+
+    func testAlwaysModeEnforcesOnBatteryWithAnyPowerCondition() {
+        let decision = policy()
+            .decision(now: date(hour: 12, minute: 0), power: .onBattery, calendar: calendar)
+        XCTAssertEqual(decision, .enforce)
+    }
+}
+
+final class SettingsTests: XCTestCase {
+    func testRoundTrip() {
+        var settings = StopItSettings()
+        settings.guardEnabled = true
+        settings.mode = .scheduled
+        settings.window = ScheduleWindow(startMinute: 20 * 60 + 15, endMinute: 6 * 60 + 45)
+        settings.powerCondition = .chargingOnly
+        settings.sweepInterval = 7
+        settings.enabledRuleIDs = ["spotlight-indexer", "siri-actions"]
+        settings.pauseUntil = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let data = try! JSONEncoder().encode(settings)
+        let decoded = try! JSONDecoder().decode(StopItSettings.self, from: data)
+        XCTAssertEqual(decoded, settings)
+    }
+
+    func testPartialJSONFallsBackToDefaults() throws {
+        let data = Data(#"{"guardEnabled":true}"#.utf8)
+        let decoded = try JSONDecoder().decode(StopItSettings.self, from: data)
+        XCTAssertTrue(decoded.guardEnabled)
+        XCTAssertEqual(decoded.mode, StopItSettings().mode)
+        XCTAssertEqual(decoded.window, StopItSettings().window)
+        XCTAssertEqual(decoded.enabledRuleIDs, ServiceCatalog.defaultEnabledRuleIDs)
+    }
+}
+
+final class ServiceCatalogTests: XCTestCase {
+    func testIdentifiersAreUnique() {
+        let ids = ServiceCatalog.allRules.map(\.id)
+        XCTAssertEqual(Set(ids).count, ids.count)
+    }
+
+    func testExecutablesAreUniqueAndNotEmpty() {
+        var owners: [String: String] = [:]
+        for rule in ServiceCatalog.allRules {
+            XCTAssertFalse(rule.executables.isEmpty, "\(rule.id) has no executables")
+            for executable in rule.executables {
+                XCTAssertFalse(executable.trimmingCharacters(in: .whitespaces).isEmpty)
+                let key = executable.lowercased()
+                if let owner = owners[key] {
+                    XCTFail("\(executable) is listed by both \(owner) and \(rule.id)")
+                }
+                owners[key] = rule.id
+            }
+        }
+    }
+
+    func testRuleLookupIsCaseInsensitive() {
+        XCTAssertEqual(ServiceCatalog.rule(matchingProcessName: "MTLCOMPILERSERVICE")?.id, "shader-compilers")
+        XCTAssertEqual(ServiceCatalog.rule(matchingProcessName: "mdworker")?.id, "spotlight-indexer")
+        XCTAssertNil(ServiceCatalog.rule(matchingProcessName: "launchd"))
+        XCTAssertNil(ServiceCatalog.rule(matchingProcessName: "definitely-not-a-service"))
+    }
+
+    func testNoRuleTargetsAProtectedProcess() {
+        for rule in ServiceCatalog.allRules {
+            for executable in rule.executables {
+                XCTAssertFalse(
+                    ServiceCatalog.protectedNames.contains(executable.lowercased()),
+                    "\(rule.id) targets protected process \(executable)"
+                )
+            }
+        }
+    }
+
+    func testEveryCategoryHasRules() {
+        for category in ServiceCategory.allCases {
+            XCTAssertTrue(
+                ServiceCatalog.allRules.contains { $0.category == category },
+                "\(category) has no rules"
+            )
+        }
+    }
+
+    func testPresets() {
+        XCTAssertTrue(ServiceCatalog.ruleIDs(for: .none).isEmpty)
+        XCTAssertEqual(ServiceCatalog.ruleIDs(for: .overnight), ServiceCatalog.defaultEnabledRuleIDs)
+
+        let aggressive = ServiceCatalog.ruleIDs(for: .aggressive)
+        XCTAssertTrue(aggressive.contains("spotlight-indexer"))
+        for id in aggressive {
+            let rule = ServiceCatalog.rule(withID: id)
+            XCTAssertNotNil(rule)
+            XCTAssertEqual(rule?.systemOwned, false)
+        }
+    }
+
+    func testDefaultRulesExist() {
+        for id in ServiceCatalog.defaultEnabledRuleIDs {
+            XCTAssertNotNil(ServiceCatalog.rule(withID: id), "unknown default rule \(id)")
+        }
+    }
+}
+
+final class SafetyTests: XCTestCase {
+    func testSweeperWithNoRulesDoesNothing() {
+        let result = Sweeper.run(rules: [])
+        XCTAssertTrue(result.hits.isEmpty)
+        XCTAssertEqual(result.terminatedCount, 0)
+    }
+
+    func testTerminatorRefusesPidOne() {
+        let outcome = ProcessTerminator.terminate(pid: 1)
+        XCTAssertEqual(outcome.error, .notPermitted)
+        XCTAssertTrue(ProcessTerminator.isAlive(1))
+    }
+
+    func testTerminatorRefusesItself() {
+        let outcome = ProcessTerminator.terminate(pid: getpid())
+        XCTAssertEqual(outcome.error, .notPermitted)
+    }
+
+    func testScannerCanSeeItself() {
+        let me = ProcessScanner.info(for: getpid())
+        XCTAssertNotNil(me)
+        XCTAssertEqual(me?.uid, getuid())
+    }
+
+    func testScannerIsPopulatedAndReportsOwners() {
+        let all = ProcessScanner.all()
+        XCTAssertFalse(all.isEmpty)
+        XCTAssertTrue(all.contains { $0.pid == getpid() && $0.uid == getuid() })
+        XCTAssertTrue(all.allSatisfy { !$0.name.isEmpty })
+        // System-owned processes must be visible so they can be reported, and pid 1 skipped.
+        XCTAssertTrue(all.contains { $0.uid != getuid() })
+        XCTAssertNil(ProcessScanner.info(for: 1))
+        XCTAssertFalse(all.contains { $0.pid == 1 })
+    }
+
+    func testSweeperStopsAProcessItOwns() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stopit-selftest-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let victimName = "stopit-selftest-victim"
+        let victimURL = directory.appendingPathComponent(victimName)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: victimURL)
+
+        let process = Process()
+        process.executableURL = victimURL
+        process.arguments = ["30"]
+        try process.run()
+        defer { if process.isRunning { process.terminate() } }
+
+        // Wait for the child to show up in the scanner before sweeping.
+        let deadline = Date().addingTimeInterval(3)
+        var visible = false
+        while Date() < deadline {
+            if ProcessScanner.all().contains(where: { $0.pid == process.processIdentifier }) {
+                visible = true
+                break
+            }
+            usleep(50_000)
+        }
+        XCTAssertTrue(visible, "test victim never appeared in the process scan")
+
+        let rule = ServiceRule(
+            id: "test-victim",
+            displayName: "Test victim",
+            executables: [victimName],
+            category: .spotlight,
+            detail: "Test-only rule for the spawned victim process."
+        )
+
+        let result = Sweeper.run(rules: [rule])
+        XCTAssertEqual(result.terminatedCount, 1)
+        XCTAssertTrue(result.hits.contains { $0.pid == process.processIdentifier && $0.status == .terminated })
+        process.waitUntilExit()
+        XCTAssertFalse(process.isRunning)
+    }
+
+    func testSweepIgnoresProcessesThatDoNotExist() {
+        let ghost = ServiceRule(
+            id: "test-ghost",
+            displayName: "Ghost",
+            executables: ["stopit-nonexistent-test-process"],
+            category: .spotlight,
+            detail: "Test-only rule that never matches a real process."
+        )
+        let result = Sweeper.run(rules: [ghost])
+        XCTAssertTrue(result.hits.isEmpty)
+        XCTAssertEqual(result.terminatedCount, 0)
+    }
+}
