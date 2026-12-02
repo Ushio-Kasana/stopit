@@ -19,6 +19,11 @@ if they ignore it, and repeats on a timer because macOS relaunches most of them.
 service stopped"; dictation stays allowed so voice typing keeps working. The
 window is scrolled, so the Activity card is below the visible area.*
 
+The menu-bar panel carries the same three modes, the current status, the restart
+count and a one-hour pause, without opening the window:
+
+![STOPit menu-bar panel with the Off, Stop all and Custom modes and the current status](docs/menu-panel.png)
+
 ## Install
 
 Requires macOS 14 or newer and Xcode Command Line Tools (Swift 6).

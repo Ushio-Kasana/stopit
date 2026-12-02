@@ -19,10 +19,14 @@ struct MenuBarPanel: View {
             .pickerStyle(.segmented)
             .labelsHidden()
 
-            Text(model.statusDetail)
-                .font(.system(size: 10.5))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.statusTitle)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(model.statusDetail)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             HStack(spacing: 6) {
                 Chip(symbol: "square.stack.3d.up", text: "\(model.blockedRuleCount) processes")
