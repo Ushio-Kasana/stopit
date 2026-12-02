@@ -23,7 +23,12 @@ public enum ProcessScanner {
     /// Every process we can see. `sysctl(KERN_PROC_ALL)` supplies pid and owner uid
     /// for *all* processes, including root-owned ones, which `proc_pidinfo` refuses
     /// to describe for unprivileged callers.
-    public static func all() -> [RunningProcess] {
+    ///
+    /// Pass `candidateNames` to skip resolving the executable path for processes
+    /// whose short kernel name cannot possibly match. That turns a sweep from one
+    /// `proc_pidpath` call per process into a handful, which keeps the guard's own
+    /// CPU cost near zero on a busy Mac.
+    public static func all(candidateNames: Set<String>? = nil) -> [RunningProcess] {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
         var size = 0
         guard sysctl(&mib, 4, nil, &size, nil, 0) == 0, size > 0 else { return [] }
@@ -34,14 +39,26 @@ public enum ProcessScanner {
         guard sysctl(&mib, 4, &entries, &size, nil, 0) == 0 else { return [] }
 
         let count = min(size / stride, entries.count)
+        let candidates = candidateNames.map { Set($0.map { $0.lowercased() }) }
         var result: [RunningProcess] = []
         result.reserveCapacity(count)
 
         for entry in entries.prefix(count) {
             let pid = entry.kp_proc.p_pid
             guard pid > 1 else { continue }
+
+            let comm = commString(entry)
+            if let candidates {
+                let lowered = comm.lowercased()
+                // p_comm is truncated to ~16 characters, so a long executable name
+                // still prefixes its short kernel name, and vice versa.
+                guard !lowered.isEmpty,
+                      candidates.contains(where: { $0.hasPrefix(lowered) || lowered.hasPrefix($0) })
+                else { continue }
+            }
+
             let uid = uid_t(entry.kp_eproc.e_ucred.cr_uid)
-            guard let process = makeProcess(pid: pid, uid: uid, fallbackName: commString(entry)) else {
+            guard let process = makeProcess(pid: pid, uid: uid, fallbackName: comm) else {
                 continue
             }
             result.append(process)

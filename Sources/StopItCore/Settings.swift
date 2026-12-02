@@ -15,7 +15,7 @@ public struct StopItSettings: Codable, Equatable, Sendable {
         mode: RunMode = .scheduled,
         window: ScheduleWindow = ScheduleWindow(),
         powerCondition: PowerCondition = .chargingOnly,
-        sweepInterval: Double = 4,
+        sweepInterval: Double = 10,
         enabledRuleIDs: Set<String> = ServiceCatalog.defaultEnabledRuleIDs,
         pauseUntil: Date? = nil
     ) {

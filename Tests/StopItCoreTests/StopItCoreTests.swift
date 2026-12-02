@@ -170,6 +170,44 @@ final class SettingsTests: XCTestCase {
     }
 }
 
+final class FlapGuardTests: XCTestCase {
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+    func testRepeatedKillsTriggerCooldown() {
+        var guardrail = FlapGuard(window: 60, limit: 3, cooldown: 120)
+
+        XCTAssertTrue(guardrail.record(kills: ["siri-actions"], now: start).isEmpty)
+        XCTAssertTrue(guardrail.record(kills: ["siri-actions"], now: start.addingTimeInterval(2)).isEmpty)
+        XCTAssertEqual(
+            guardrail.record(kills: ["siri-actions"], now: start.addingTimeInterval(4)),
+            ["siri-actions"]
+        )
+
+        XCTAssertTrue(guardrail.skipSet(at: start.addingTimeInterval(5)).contains("siri-actions"))
+        XCTAssertNotNil(guardrail.remaining(for: "siri-actions", at: start.addingTimeInterval(5)))
+
+        guardrail.prune(now: start.addingTimeInterval(200))
+        XCTAssertTrue(guardrail.skipSet(at: start.addingTimeInterval(200)).isEmpty)
+        XCTAssertNil(guardrail.remaining(for: "siri-actions", at: start.addingTimeInterval(200)))
+    }
+
+    func testSpreadOutKillsDoNotTriggerCooldown() {
+        var guardrail = FlapGuard(window: 60, limit: 3, cooldown: 120)
+        for offset in [0.0, 70.0, 140.0, 210.0] {
+            guardrail.record(kills: ["analytics"], now: start.addingTimeInterval(offset))
+        }
+        XCTAssertTrue(guardrail.skipSet(at: start.addingTimeInterval(211)).isEmpty)
+    }
+
+    func testDifferentRulesDoNotShareCooldowns() {
+        var guardrail = FlapGuard(window: 60, limit: 2, cooldown: 60)
+        guardrail.record(kills: ["a"], now: start)
+        guardrail.record(kills: ["a"], now: start)
+        XCTAssertTrue(guardrail.skipSet(at: start).contains("a"))
+        XCTAssertFalse(guardrail.skipSet(at: start).contains("b"))
+    }
+}
+
 final class ServiceCatalogTests: XCTestCase {
     func testIdentifiersAreUnique() {
         let ids = ServiceCatalog.allRules.map(\.id)
@@ -314,6 +352,71 @@ final class SafetyTests: XCTestCase {
         XCTAssertTrue(result.hits.contains { $0.pid == process.processIdentifier && $0.status == .terminated })
         process.waitUntilExit()
         XCTAssertFalse(process.isRunning)
+    }
+
+    func testSkippedRulesAreLeftAlone() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stopit-skip-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let victimName = "stopit-skip-victim"
+        let victimURL = directory.appendingPathComponent(victimName)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: victimURL)
+
+        let process = Process()
+        process.executableURL = victimURL
+        process.arguments = ["30"]
+        try process.run()
+        defer { if process.isRunning { process.terminate() } }
+
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline, !ProcessScanner.all().contains(where: { $0.pid == process.processIdentifier }) {
+            usleep(50_000)
+        }
+
+        let rule = ServiceRule(
+            id: "test-skip-victim",
+            displayName: "Test skip victim",
+            executables: [victimName],
+            category: .spotlight,
+            detail: "Test-only rule for cooldown behaviour."
+        )
+
+        let skipped = Sweeper.run(rules: [rule], skipRuleIDs: [rule.id])
+        XCTAssertEqual(skipped.terminatedCount, 0)
+        XCTAssertTrue(skipped.hits.isEmpty)
+        XCTAssertTrue(ProcessTerminator.isAlive(process.processIdentifier))
+
+        let killed = Sweeper.run(rules: [rule])
+        XCTAssertEqual(killed.terminatedCount, 1)
+        process.waitUntilExit()
+    }
+
+    func testCandidateFilterOnlyResolvesPotentialMatches() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stopit-filter-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let sleeperURL = directory.appendingPathComponent("stopit-filter-sleeper")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: sleeperURL)
+        let sleeper = Process()
+        sleeper.executableURL = sleeperURL
+        sleeper.arguments = ["30"]
+        try sleeper.run()
+        defer { if sleeper.isRunning { sleeper.terminate() } }
+
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline, !ProcessScanner.all().contains(where: { $0.pid == sleeper.processIdentifier }) {
+            usleep(50_000)
+        }
+
+        XCTAssertTrue(
+            ProcessScanner.all(candidateNames: ["stopit-filter-sleeper"])
+                .contains { $0.pid == sleeper.processIdentifier }
+        )
+        XCTAssertTrue(ProcessScanner.all(candidateNames: ["definitely-no-match"]).isEmpty)
     }
 
     func testSweepIgnoresProcessesThatDoNotExist() {

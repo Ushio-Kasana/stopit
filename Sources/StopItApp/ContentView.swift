@@ -139,6 +139,9 @@ private struct StatusCard: View {
                 if model.state.isSweeping {
                     Chip(symbol: "arrow.triangle.2.circlepath", text: "sweeping", tint: .orange)
                 }
+                if model.coolingDownCount > 0 {
+                    Chip(symbol: "pause.circle", text: "\(model.coolingDownCount) backing off", tint: .secondary)
+                }
 
                 Spacer()
 
@@ -201,7 +204,7 @@ private struct ScheduleCard: View {
             }
 
             SettingRow("Sweep") {
-                Stepper(value: $model.settings.sweepInterval, in: 2...60, step: 1) {
+                Stepper(value: $model.settings.sweepInterval, in: 5...120, step: 5) {
                     Text("re-check every \(Int(model.settings.sweepInterval.rounded())) seconds")
                         .font(.system(size: 11))
                 }

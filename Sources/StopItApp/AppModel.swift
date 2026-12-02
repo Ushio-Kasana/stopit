@@ -127,6 +127,17 @@ final class AppModel: ObservableObject {
         activeHitCounts[rule.id] != nil
     }
 
+    func cooldownRemaining(for rule: ServiceRule) -> TimeInterval? {
+        guard let until = state.cooldowns[rule.id] else { return nil }
+        let remaining = until.timeIntervalSinceNow
+        return remaining > 0 ? remaining : nil
+    }
+
+    var coolingDownCount: Int {
+        let now = Date()
+        return state.cooldowns.values.filter { $0 > now }.count
+    }
+
     static func date(minutes: Int) -> Date {
         var components = Calendar.current.dateComponents([.year, .month, .day], from: Date())
         components.hour = minutes / 60

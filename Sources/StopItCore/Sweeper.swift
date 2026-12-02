@@ -66,13 +66,22 @@ public struct SweepResult: Sendable {
 public enum Sweeper {
 
     /// One pass over the process table: find enabled services that are running,
-    /// kill the ones owned by the current user, report the root-owned ones.
-    public static func run(rules: [ServiceRule]) -> SweepResult {
+    /// kill the ones owned by the current user, report the system-owned ones.
+    ///
+    /// `skipRuleIDs` holds rules on flap cooldown: their services are left alone
+    /// so launchd can settle instead of being restarted over and over.
+    public static func run(
+        rules: [ServiceRule],
+        skipRuleIDs: Set<String> = [],
+        graceMilliseconds: Int = 250,
+        staggerMicroseconds: UInt32 = 20_000
+    ) -> SweepResult {
         var result = SweepResult()
-        guard !rules.isEmpty else { return result }
+        let active = rules.filter { !skipRuleIDs.contains($0.id) }
+        guard !active.isEmpty else { return result }
 
         var lookup: [String: ServiceRule] = [:]
-        for rule in rules {
+        for rule in active {
             for executable in rule.executables {
                 lookup[executable.lowercased()] = rule
             }
@@ -87,7 +96,8 @@ public enum Sweeper {
         let maxAttempts = 48
         var attempts = 0
 
-        for process in ProcessScanner.all().sorted(by: { $0.pid < $1.pid }) {
+        let processes = ProcessScanner.all(candidateNames: Set(lookup.keys))
+        for process in processes.sorted(by: { $0.pid < $1.pid }) {
             let key = process.name.lowercased()
             guard let rule = lookup[key], !protected.contains(key) else { continue }
             guard process.pid != me, process.pid != parent else { continue }
@@ -108,8 +118,9 @@ public enum Sweeper {
 
             guard attempts < maxAttempts else { continue }
             attempts += 1
+            if attempts > 1 { usleep(staggerMicroseconds) }
 
-            let outcome = ProcessTerminator.terminate(pid: process.pid)
+            let outcome = ProcessTerminator.terminate(pid: process.pid, graceMilliseconds: graceMilliseconds)
             if outcome.didTerminate {
                 result.terminatedCount += 1
                 result.hits.append(

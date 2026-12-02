@@ -10,6 +10,10 @@ public struct EnforcerState: Sendable {
     public var lastSweep: Date?
     public var log: [ActionLogEntry] = []
     public var enabledRuleCount: Int = 0
+    /// Cumulative stops per rule this session, so the UI can prove what was killed.
+    public var killCounts: [String: Int] = [:]
+    /// Rules currently left alone because they respawn instantly.
+    public var cooldowns: [String: Date] = [:]
 
     public init() {}
 }
@@ -30,6 +34,7 @@ public final class Enforcer {
     private var lastSweep: Date?
     private var reportedAdminRules: Set<String> = []
     private var isSweeping = false
+    private var flapGuard = FlapGuard()
 
     public init(
         settings: StopItSettings,
@@ -78,10 +83,13 @@ public final class Enforcer {
         let power = powerMonitor()
         let decision = settings.policy.decision(now: now, power: power)
 
+        flapGuard.prune(now: now)
+
         state.power = power
         state.decision = decision
         state.isArmed = settings.guardEnabled
         state.enabledRuleCount = settings.enabledRuleIDs.count
+        state.cooldowns = flapGuard.cooldowns
 
         if !decision.isEnforcing {
             state.hits = []
@@ -96,17 +104,17 @@ public final class Enforcer {
             return
         }
         lastSweep = now
-        sweep()
+        sweep(skipRuleIDs: flapGuard.skipSet(at: now))
     }
 
-    private func sweep() {
+    private func sweep(skipRuleIDs: Set<String>) {
         isSweeping = true
         state.isSweeping = true
 
         let activeRules = rules.filter { settings.enabledRuleIDs.contains($0.id) }
 
         Task.detached(priority: .utility) { [weak self] in
-            let result = Sweeper.run(rules: activeRules)
+            let result = Sweeper.run(rules: activeRules, skipRuleIDs: skipRuleIDs)
             await self?.finishSweep(result)
         }
     }
@@ -118,6 +126,24 @@ public final class Enforcer {
 
     private func apply(_ result: SweepResult) {
         var newEntries = result.log
+        let now = Date()
+
+        let terminatedRuleIDs = result.hits.filter { $0.status == .terminated }.map(\.ruleID)
+        for ruleID in terminatedRuleIDs {
+            state.killCounts[ruleID, default: 0] += 1
+        }
+
+        for ruleID in flapGuard.record(kills: terminatedRuleIDs, now: now) {
+            let name = rules.first { $0.id == ruleID }?.displayName ?? ruleID
+            let minutes = Int((flapGuard.cooldown / 60).rounded())
+            newEntries.append(
+                ActionLogEntry(
+                    kind: .notice,
+                    message: "\(name) respawns immediately — leaving it alone for \(minutes) min so it can finish"
+                )
+            )
+        }
+        state.cooldowns = flapGuard.cooldowns
 
         for hit in result.hits where hit.status == .systemProcess {
             guard !reportedAdminRules.contains(hit.ruleID) else { continue }

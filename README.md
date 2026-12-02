@@ -148,6 +148,42 @@ automatic App Store updates.
 - macOS relaunches most of these jobs via launchd, which is exactly why the
   sweep repeats instead of acting once.
 
+## When it feels slower with the guard on
+
+Killing a background service is not free. If macOS relaunches it instantly, each
+restart repeats expensive setup work (reopening the Photos database, restarting
+a Spotlight index shard, reloading speech models). Fighting that loop makes the
+Mac **slower** than leaving the service alone.
+
+STOPit now handles that explicitly:
+
+- **Flap cooldown.** A service that is stopped 5 times within a minute is left
+alone for 3 minutes, and the rule row shows `backoff`. The Activity log says why.
+- **Cheap sweeps.** Only processes whose short kernel name could match a rule get
+  their executable path resolved, so a sweep is a few syscalls instead of one per
+  process. Measured on a 513-process Mac: 1.76 ms per filtered sweep versus
+  4.87 ms when every path was resolved. At the default 10 s interval that is well
+  under 0.05% CPU.
+- **Per-rule stop counters.** Each rule row shows `N× stopped`, so you can see
+  exactly what the guard did rather than guessing.
+- **Staggered kills.** Signals are spaced out instead of fired in a burst.
+
+Two things STOPit does **not** do, which explains most "it isn't working"
+moments:
+
+- It does not kill root or system-account processes, so `mds`, `mds_stores` and
+  `_spotlight`-owned workers keep running.
+- It cannot keep an on-demand service down. `Siri`, Spotlight search, dictation
+  and friends are XPC services that launchd starts the moment you use them; kill
+  them and they come right back. STOPit stops the *background* work, not the
+  feature you just invoked.
+
+If the Mac is slow while STOPit is **off**, STOPit is not the cause. Check
+Activity Monitor's CPU tab sorted by `% CPU` — the usual suspects are a stuck
+`BackgroundShortcutRunner`/`siriactionsd` (a Shortcuts automation), window
+compositing, or a busy browser/compositor helper. STOPit only ever lists and
+stops the Apple processes in its catalog.
+
 ## Limitations
 
 - **Root-owned services stay up.** See above.

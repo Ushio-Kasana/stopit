@@ -85,6 +85,17 @@ struct RulesCard: View {
                 if let count = model.activeHitCounts[rule.id] {
                     LiveBadge(count: count)
                 }
+                if let remaining = model.cooldownRemaining(for: rule) {
+                    Chip(
+                        symbol: "pause.circle.fill",
+                        text: "backoff \(max(1, Int((remaining / 60).rounded(.up))))m",
+                        tint: .secondary
+                    )
+                    .help("macOS relaunches this service instantly, so STOPit stops fighting it for a few minutes. Fighting it costs more CPU than leaving it running.")
+                }
+                if let kills = model.state.killCounts[rule.id], kills > 0 {
+                    Chip(symbol: "bolt.slash.fill", text: "\(kills)× stopped", tint: .orange)
+                }
 
                 Spacer(minLength: 6)
 
