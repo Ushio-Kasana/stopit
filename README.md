@@ -13,29 +13,11 @@ works at the process level — it finds the background services that eat CPU, di
 and GPU while you are using the Mac, sends them `SIGTERM`, escalates to `SIGKILL`
 if they ignore it, and repeats on a timer because macOS relaunches most of them.
 
-```
-┌──────────────────────────────────────────────────────────────┐
-│  ⚡ STOPit                      [ Off | Stop all | Custom ]  │
-│  Keep Apple background services stopped                      │
-├──────────────────────────────────────────────────────────────┤
-│  Status                ● Stopping 5 services                 │
-│  18 processes kept stopped, re-checked every 10s     147     │
-│  [On power adapter] [18 processes]       restarts stopped    │
-├──────────────────────────────────────────────────────────────┤
-│  When                                                        │
-│  Runs   [ Always | Overnight ]   11:00 PM → 7:00 AM          │
-│  ☑ Only while charging             check every 10s           │
-├──────────────────────────────────────────────────────────────┤
-│  What to stop                            5 of 10 stopped     │
-│  Switch a service on to keep it from running.                │
-│                                                              │
-│  [●] Spotlight indexing                            42×       │
-│      Crawls files and app content…              restarts     │
-│      Search gets slower until the index catches up.          │
-│  [○] Dictation & voice typing                    Allowed     │
-│  [●] Siri & suggestions                            9×        │
-└──────────────────────────────────────────────────────────────┘
-```
+![STOPit main window in Custom mode, with the recommended five groups switched on and dictation left allowed](docs/screenshot.png)
+
+*Custom mode with the default recommended selection. Each switch means "keep this
+service stopped"; dictation stays allowed so voice typing keeps working. The
+window is scrolled, so the Activity card is below the visible area.*
 
 ## Install
 
